@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.34.0] - 2026-12-01
+
+### Added
+- `core/logger/env`: `resolveLoggerConfig(env = process.env)` and `resolveLogLevel(env)` build the
+  `initializeLogger()` settings from `LOG_LEVEL` (default `info`), `LOG_CONSOLE_ENABLED` (default `true`),
+  `LOG_FILE_ENABLED` (default `false`), `LOG_DIR` (default `./logs`), `LOG_FILE` (default `app.log`) and `LOG_PATH`
+  (a full path that wins over `LOG_DIR` and `LOG_FILE`). Blank values count as unset. It imports no `fs`/`path`, so an
+  app can call `initializeLogger(resolveLoggerConfig())` from a module that is also compiled for the edge runtime.
+  Apps that kept their own copy of this resolver (`logger-init.ts`) can import it instead.
+
 ## [0.33.0] - 2026-11-15
 
 ### Added
