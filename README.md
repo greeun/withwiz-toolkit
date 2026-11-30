@@ -193,6 +193,7 @@ Every subpath outside `next/*` can be imported from plain Node.js ESM without Ne
 | `/core/error` | `AppError`, error codes, i18n messages, `extractErrorInfo` |
 | `/core/geolocation` | GeoIP lookup, batch processor, provider factory |
 | `/core/logger/logger` | Winston-based structured logger |
+| `/core/logger/env` | `resolveLoggerConfig` / `resolveLogLevel` — logger settings for `initializeLogger()` from `LOG_*` env (edge safe) |
 | `/core/logger/log-sanitizer` | Mask emails, IPs, tokens and secrets before logging (`sanitizeLogData`, `maskEmail`, ...) |
 | `/core/rate-limit/in-memory-rate-limit-store` | In-memory fixed-window rate limit store (single instance / fallback) |
 | `/core/rate-limit/redis-rate-limiter` | `createRedisRateLimiter` — Redis fixed-window limiter (Lua `INCR` + `PEXPIRE`) that keeps limiting in memory while Redis is absent or failing, then retries Redis |

@@ -1,6 +1,6 @@
 {
   "name": "@withwiz/toolkit",
-  "version": "0.33.0",
+  "version": "0.34.0",
   "packageManager": "npm@11.16.0",
   "description": "Shared utility library for withwiz projects",
   "license": "MIT",
@@ -132,6 +132,7 @@
     "./core/geolocation/providers/ipgeolocation-provider": "./dist/core/geolocation/providers/ipgeolocation-provider.js",
     "./core/geolocation/providers/maxmind-provider": "./dist/core/geolocation/providers/maxmind-provider.js",
     "./core/logger/config": "./dist/core/logger/config.js",
+    "./core/logger/env": "./dist/core/logger/env.js",
     "./core/logger/logger": "./dist/core/logger/logger.js",
     "./core/logger/log-sanitizer": "./dist/core/logger/log-sanitizer.js",
     "./core/storage": {
@@ -308,7 +309,7 @@
     "@vitest/ui": "^4.0.18",
     "date-fns": "^4.1.0",
     "jsdom": "^24.1.0",
-    "next": "^16.4.5",
+    "next": "^16.4.6",
     "nodemailer": "^6.9.0",
     "tsup": "^8.0.0",
     "typescript": "^5",
