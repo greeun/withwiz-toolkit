@@ -275,13 +275,14 @@ Backend-specific subpaths: `cache-factory`, `cache-invalidation`, `cache-redis`,
 ---
 
 ## core/storage
-`@withwiz/toolkit/core/storage` (+ `/config`, `/r2-storage`)
+`@withwiz/toolkit/core/storage` (+ `/config`, `/node-web-stream`, `/r2-storage`)
 
 | Export | Kind | Purpose |
 |--------|------|---------|
 | `uploadToR2(key, body, contentType)` | function | Upload → `{ key, url, size }` |
 | `getFromR2(key)` | function | Read → `{ body, contentType } \| null` |
 | `deleteFromR2(key)` | function | Delete object |
+| `nodeToWebStream(source)` (`/node-web-stream`) | function | Node `Readable` → web `ReadableStream`. Reads on demand; cancelling destroys the source |
 | `isR2Enabled` · `resetR2` | functions | Config check / reset |
 | `initializeStorage` · `getStorageConfig` · `resetStorage` | functions | R2/S3 config lifecycle |
 | `StorageConfig` · `ResolvedStorageConfig` · `R2Config` | interfaces | Config shapes (accountId, keys, bucket) |

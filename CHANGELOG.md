@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- `core/storage/node-web-stream`: `nodeToWebStream(source)` turns a Node `Readable` into a web `ReadableStream` for a
+  response body. `Readable.toWeb()` and the AWS SDK's `transformToWebStream()` can throw
+  `Invalid state: Controller is already closed` as an uncaught exception when the client aborts a download. This one
+  reads a chunk only when the consumer asks for it and destroys the source when the stream is cancelled.
+
 ## [0.34.0] - 2026-12-01
 
 ### Added

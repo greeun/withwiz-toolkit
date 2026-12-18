@@ -140,6 +140,7 @@
       "import": "./dist/core/storage/r2-storage.js"
     },
     "./core/storage/config": "./dist/core/storage/config.js",
+    "./core/storage/node-web-stream": "./dist/core/storage/node-web-stream.js",
     "./core/storage/r2-storage": "./dist/core/storage/r2-storage.js",
     "./core/system": "./dist/core/system/index.js",
     "./core/system/cpu": "./dist/core/system/cpu.js",
