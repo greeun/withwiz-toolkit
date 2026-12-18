@@ -1,4 +1,4 @@
-import { consoleLogger, describeError, getRegistry } from './registry';
+import { consoleLogger, errorMeta, getRegistry } from './registry';
 import type { JobLogger } from './types';
 
 type ShutdownSignal = 'SIGTERM' | 'SIGINT';
@@ -6,6 +6,7 @@ type ShutdownSignal = 'SIGTERM' | 'SIGINT';
 /** The part of `process` the shutdown handler uses. Tests pass a fake. */
 export interface ShutdownProcess {
   exit(code?: number): never;
+  exitCode?: number | string | null;
   prependListener(event: ShutdownSignal, listener: () => void): unknown;
   removeListener(event: ShutdownSignal, listener: () => void): unknown;
 }
@@ -15,6 +16,9 @@ export interface InstallShutdownOptions {
    * Longest wait after the signal before the process exits anyway. Keep it below the time the
    * platform waits before it kills the process (Docker: 10s by default; Railway: 0s unless
    * `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` is set). Default: 8000.
+   *
+   * It bounds the whole shutdown, HTTP requests included: a request or a streaming response
+   * (server-sent events) still open at the deadline is cut off, and `exit` hooks are skipped.
    */
   deadlineMs?: number;
   /** Default: `['SIGTERM', 'SIGINT']`. */
@@ -39,9 +43,10 @@ export interface OnShutdownOptions {
    * - `drain` (default): starts right at the signal, in parallel with running jobs and with HTTP
    *   requests still in flight. For flushing a buffer or stopping a consumer. Do not close a
    *   client here that requests or jobs still use.
-   * - `exit`: runs last, one hook at a time in registration order, after jobs and `drain` hooks
-   *   have settled and the server has asked to exit (requests are finished). For closing database
-   *   and cache clients. Skipped when the deadline passes first.
+   * - `exit`: runs last, one hook at a time, the newest registration first (a queue registered
+   *   after the database client it writes to is closed before that client), after jobs and
+   *   `drain` hooks have settled and the server has asked to exit (requests are finished). For
+   *   closing database and cache clients. Skipped when the deadline passes first.
    */
   phase?: 'drain' | 'exit';
 }
@@ -49,13 +54,17 @@ export interface OnShutdownOptions {
 /**
  * Registers work to finish before the process exits. Returns a function that removes the hook.
  * It takes effect only after {@link installShutdown} was called.
+ *
+ * `name` is unique per process: registering it again replaces the earlier hook (a dev-server
+ * reload). A `drain` hook registered after shutdown started does not run.
  */
 export function onShutdown(name: string, run: () => unknown, options: OnShutdownOptions = {}): () => void {
   const { hooks } = getRegistry();
   const hook = { name, run, phase: options.phase ?? 'drain' };
-  hooks.add(hook);
+  hooks.delete(name); // so the replacement moves to the end of the order
+  hooks.set(name, hook);
   return () => {
-    hooks.delete(hook);
+    if (hooks.get(name) === hook) hooks.delete(name);
   };
 }
 
@@ -94,7 +103,7 @@ export function installShutdown(options: InstallShutdownOptions = {}): void {
     registry.shuttingDown = true;
 
     const realExit = proc.exit.bind(proc);
-    const hooks = [...registry.hooks];
+    const drainHooks = [...registry.hooks.values()].filter((hook) => hook.phase === 'drain');
     const startedAt = Date.now();
     let drained = false;
     let exitRequested = options.exitWhenDrained === true;
@@ -112,14 +121,16 @@ export function installShutdown(options: InstallShutdownOptions = {}): void {
       try {
         await hook.run();
       } catch (error) {
-        logger.error(`[jobs] shutdown hook "${hook.name}" failed`, { error: describeError(error) });
+        logger.error(`[jobs] shutdown hook "${hook.name}" failed`, errorMeta(error));
       }
     };
     const exitIfReady = () => {
       if (!drained || !exitRequested || closing) return;
       closing = true;
       void (async () => {
-        for (const hook of hooks) if (hook.phase === 'exit') await runHook(hook);
+        // Read now, not at the signal: hooks added or removed during the drain count.
+        const exitHooks = [...registry.hooks.values()].filter((hook) => hook.phase === 'exit').reverse();
+        for (const hook of exitHooks) await runHook(hook);
         exit(exitCode ?? SIGNAL_EXIT_CODE[signal]);
       })();
     };
@@ -135,7 +146,8 @@ export function installShutdown(options: InstallShutdownOptions = {}): void {
     }, deadlineMs);
 
     proc.exit = ((code?: number) => {
-      if (exitCode === undefined && code !== undefined) exitCode = code;
+      // Like process.exit: without an argument the code is process.exitCode, or 0.
+      if (exitCode === undefined) exitCode = code ?? (typeof proc.exitCode === 'number' ? proc.exitCode : 0);
       exitRequested = true;
       exitIfReady();
       return undefined as never;
@@ -143,9 +155,9 @@ export function installShutdown(options: InstallShutdownOptions = {}): void {
 
     registry.shutdown.abort(); // stops timers and aborts the signal of running jobs
     const jobs = [...registry.inflight];
-    logger.info(`[jobs] ${signal} received, draining`, { jobs: jobs.length, hooks: hooks.length, deadlineMs });
+    logger.info(`[jobs] ${signal} received, draining`, { jobs: jobs.length, hooks: registry.hooks.size, deadlineMs });
 
-    const hookRuns = hooks.filter((hook) => hook.phase === 'drain').map(runHook);
+    const hookRuns = drainHooks.map(runHook);
 
     void Promise.allSettled([...jobs, ...hookRuns]).then(() => {
       drained = true;

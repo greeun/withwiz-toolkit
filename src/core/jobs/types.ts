@@ -12,8 +12,11 @@ export type JobLockRelease = () => Promise<void> | void;
  * Cross-process lock, supplied by the app. Resolve to a release function when the lock was taken
  * and to `null` when another process holds it. The module ships no lock of its own: the right one
  * depends on the database driver and on whether a transaction pooler sits in front of it.
+ *
+ * The signal aborts when the timeout passes or shutdown starts while the lock is still being
+ * taken. The run then ends without waiting; a lock that arrives later is released at once.
  */
-export type JobLock = () => Promise<JobLockRelease | null>;
+export type JobLock = (signal: AbortSignal) => Promise<JobLockRelease | null> | JobLockRelease | null;
 
 /**
  * Work of a job. The signal aborts when the timeout passes or the process starts shutting down
@@ -27,6 +30,7 @@ export type JobFn = (signal: AbortSignal) => unknown;
  * - `failed`: the function threw, or taking the lock threw.
  * - `timeout`: the timeout passed before the function settled.
  * - `skipped`: the previous run of the same name is still in flight, or the process is shutting down.
+ *   A skip is counted in `skips` and `lastSkippedAt`; it does not replace `lastStatus`.
  * - `locked`: another process holds the lock.
  */
 export type JobRunStatus = 'ok' | 'failed' | 'timeout' | 'skipped' | 'locked';
@@ -38,15 +42,19 @@ export interface JobRunResult {
 }
 
 export interface RunExclusiveOptions {
-  /** Aborts the signal after this long. The run still counts as in flight until the function settles. */
+  /**
+   * Aborts the signal after this long, counted from the start of the run (taking the lock
+   * included). The run still counts as in flight until the function settles.
+   */
   timeoutMs?: number;
-  /** Called when the timeout passes, while the function may still be running. */
+  /** Called when the timeout passes, while the function may still be running. An error it throws is logged. */
   onTimeout?: () => void;
   lock?: JobLock;
   /** Default: `console`. */
   logger?: JobLogger;
 }
 
+/** Two copies of the package have two copies of this class: test `error.name`, not `instanceof`. */
 export class JobTimeoutError extends Error {
   constructor(name: string, timeoutMs: number) {
     super(`Job "${name}" timed out after ${timeoutMs}ms`);
@@ -74,6 +82,7 @@ export interface JobStatus {
   lastFinishedAt?: string;
   lastDurationMs?: number;
   lastError?: string;
+  lastSkippedAt?: string;
   nextRunAt?: string;
 }
 

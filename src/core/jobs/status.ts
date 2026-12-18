@@ -1,7 +1,8 @@
 import { getRegistry } from './registry';
 import type { JobsStatus } from './types';
 
-const iso = (ms: number | undefined) => (ms === undefined ? undefined : new Date(ms).toISOString());
+const iso = (ms: number | undefined) =>
+  ms === undefined || !Number.isFinite(ms) ? undefined : new Date(ms).toISOString();
 
 /** Snapshot of every job seen by this process, for a health or admin endpoint. */
 export function getJobsStatus(): JobsStatus {
@@ -21,6 +22,7 @@ export function getJobsStatus(): JobsStatus {
       lastFinishedAt: iso(state.lastFinishedAt),
       lastDurationMs: state.lastDurationMs,
       lastError: state.lastError,
+      lastSkippedAt: iso(state.lastSkippedAt),
       nextRunAt: iso(state.nextRunAt),
     })),
   };

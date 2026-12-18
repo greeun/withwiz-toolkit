@@ -10,24 +10,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `core/jobs`: background jobs inside a long-running Node.js process, such as a self-hosted Next.js server. Importing
   it starts nothing and it imports no Node.js built-in.
-  - `runExclusive(name, fn, { timeoutMs, lock, logger })` runs `fn(signal)` unless a run of the same name is still in
-    flight in this process, and resolves to `{ status, durationMs, error }` with `status` one of `ok`, `failed`,
-    `timeout`, `skipped`, `locked`. It never throws. The timeout aborts the signal; the name stays busy until the
-    function settles, so a run that ignores the signal cannot overlap with the next one. `lock` is supplied by the app
-    (`() => Promise<release | null>`) for deployments with more than one replica.
+  - `runExclusive(name, fn, { timeoutMs, onTimeout, lock, logger })` runs `fn(signal)` unless a run of the same name
+    is still in flight in this process, and resolves to `{ status, durationMs, error }` with `status` one of `ok`,
+    `failed`, `timeout`, `skipped`, `locked`. It never throws, and an error thrown by `onTimeout` is logged. The
+    timeout aborts the signal; the name stays busy until the function settles, so a run that ignores the signal cannot
+    overlap with the next one. `lock` is supplied by the app (`(signal) => Promise<release | null>`) for deployments
+    with more than one replica. The timeout covers taking the lock: a lock that does not answer in time ends the run
+    as `timeout`, and a lock that arrives afterwards is released at once. A release that hangs is given up after 5 s.
   - `startJob({ name, everyMs, run, firstDelayMs, enabled, jitterMs, backoff, nextDelayMs, ... })` runs a job on a
     timer through `runExclusive`. `everyMs` is measured from the start of a run. The timer does not keep the process
     alive, and starting a job again under the same name replaces the earlier one (a dev-server reload). Set
     `timeoutMs`: when it passes, the timeout is logged and recorded at once, and later ticks are logged as skipped
-    until the stuck run returns. Without it a run that never settles ends the schedule silently.
-  - `installShutdown({ deadlineMs, exitWhenDrained, ... })` and `onShutdown(name, fn)`: on SIGTERM or SIGINT, stop the
-    timers, abort the signal of running jobs, and hold back `process.exit` until running jobs and shutdown hooks have
+    until the stuck run returns. Without it a run that never settles ends the schedule silently. A delay longer than
+    a timer can hold (about 24.8 days) is slept in parts. When `nextDelayMs` throws or returns something that is not
+    a finite number, the error is logged and the job waits `everyMs` (one minute when `everyMs` is not set).
+  - `installShutdown({ deadlineMs, exitWhenDrained, ... })` and `onShutdown(name, fn, { phase })`: on SIGTERM or
+    SIGINT, stop the timers, abort the signal of running jobs, and hold back `process.exit` until running jobs and shutdown hooks have
     settled and the server has asked to exit, or `deadlineMs` (default 8000) has passed. A Next.js server alone exits
     as soon as its requests in flight are finished, which cuts background work off. A hook is either `drain`
-    (default; starts at the signal, for flushing a buffer) or `exit` (runs last, in order, once requests are
-    finished; for closing database and cache clients). See the notes in `src/core/jobs/shutdown.ts` on other
-    `process.exit` callers and on the time the platform allows.
+    (default; starts at the signal, for flushing a buffer) or `exit` (runs last, one at a time and newest
+    registration first, once requests are finished; for closing database and cache clients). A hook registered again
+    under the same name replaces the earlier one. `deadlineMs` bounds the whole shutdown: a request or a streaming
+    response still open at the deadline is cut off and `exit` hooks are skipped. See the doc comment of
+    `installShutdown` on other `process.exit` callers and on the time the platform allows.
   - `getJobsStatus()` returns run counts, the last result and the next run time of every job, for a health endpoint.
+    `lastStatus` is the result of the last run that finished or timed out; a skipped call counts in `skips` and
+    `lastSkippedAt` without replacing it.
 
 ## [0.34.0] - 2026-12-01
 

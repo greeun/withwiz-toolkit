@@ -150,7 +150,7 @@ describe('installShutdown', () => {
     expect(exits).toEqual([143]);
   });
 
-  it('runs exit hooks last, in order, after the exit call', async () => {
+  it('runs exit hooks last, newest first, after the exit call', async () => {
     const { proc, exits } = fakeProcess();
     const order: string[] = [];
     const gate = deferred();
@@ -169,7 +169,7 @@ describe('installShutdown', () => {
 
     proc.exit(143);
     await vi.advanceTimersByTimeAsync(0);
-    expect(order).toEqual(['flush', 'close-db', 'close-cache']);
+    expect(order).toEqual(['flush', 'close-cache', 'close-db']);
     expect(exits).toEqual([143]);
   });
 
@@ -285,5 +285,98 @@ describe('installShutdown', () => {
     onShutdown('flush', () => undefined);
 
     expect(listeners.SIGTERM).toHaveLength(0);
+  });
+
+  it('replaces a hook registered again under the same name', async () => {
+    const { proc } = fakeProcess();
+    const first = vi.fn();
+    const second = vi.fn();
+    installShutdown({ process: proc, exitWhenDrained: true, logger });
+    const removeFirst = onShutdown('flush', first);
+    onShutdown('flush', second);
+    removeFirst(); // the handle of a replaced hook must not remove its replacement
+
+    proc.emit('SIGTERM');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(first).not.toHaveBeenCalled();
+    expect(second).toHaveBeenCalledTimes(1);
+  });
+
+  it('runs an exit hook registered after the signal and skips one removed after it', async () => {
+    const { proc, exits } = fakeProcess();
+    const late = vi.fn();
+    const removed = vi.fn();
+    installShutdown({ process: proc, logger });
+    const remove = onShutdown('removed', removed, { phase: 'exit' });
+
+    proc.emit('SIGTERM');
+    onShutdown('late', late, { phase: 'exit' });
+    remove();
+    proc.exit(0);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(late).toHaveBeenCalledTimes(1);
+    expect(removed).not.toHaveBeenCalled();
+    expect(exits).toEqual([0]);
+  });
+
+  it('exits with process.exitCode, or 0, when exit is called without a code', async () => {
+    const first = fakeProcess();
+    installShutdown({ process: first.proc, logger });
+    first.proc.emit('SIGTERM');
+    first.proc.exit();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(first.exits).toEqual([0]);
+
+    resetJobs();
+    const second = fakeProcess();
+    (second.proc as ShutdownProcess).exitCode = 3;
+    installShutdown({ process: second.proc, logger });
+    second.proc.emit('SIGTERM');
+    second.proc.exit();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(second.exits).toEqual([3]);
+  });
+
+  it('exits at the deadline with the requested code when an exit hook hangs', async () => {
+    const { proc, exits } = fakeProcess();
+    installShutdown({ process: proc, deadlineMs: 2000, logger });
+    onShutdown('close-db', () => new Promise(() => undefined), { phase: 'exit' });
+
+    proc.emit('SIGTERM');
+    proc.exit(143);
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(exits).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(exits).toEqual([143]);
+  });
+
+  it('starts no job once shutdown has begun', async () => {
+    const { proc } = fakeProcess();
+    const run = vi.fn();
+    installShutdown({ process: proc, logger });
+    proc.emit('SIGTERM');
+
+    startJob({ name: 'late', everyMs: 100, run, logger });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(run).not.toHaveBeenCalled();
+    expect(getJobsStatus().jobs.find((job) => job.name === 'late')).toBeUndefined();
+  });
+
+  it('gives up a lock that is still being taken when shutdown starts', async () => {
+    const { proc } = fakeProcess();
+    const fn = vi.fn();
+    const release = vi.fn();
+    const lock = deferred();
+    installShutdown({ process: proc, logger });
+    const run = runExclusive('a', fn, { lock: () => lock.promise.then(() => release), logger });
+    await vi.advanceTimersByTimeAsync(0);
+
+    proc.emit('SIGTERM');
+    expect((await run).status).toBe('skipped');
+    expect(fn).not.toHaveBeenCalled();
+
+    lock.resolve(); // the lock arrives late: it is released at once
+    await vi.advanceTimersByTimeAsync(0);
+    expect(release).toHaveBeenCalledTimes(1);
   });
 });

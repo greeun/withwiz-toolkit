@@ -155,4 +155,71 @@ describe('runExclusive', () => {
     expect(result.status).toBe('ok');
     expect(logger.warn).toHaveBeenCalled();
   });
+
+  it('times out while the lock is still being taken', async () => {
+    const fn = vi.fn();
+    const onTimeout = vi.fn();
+    const signals: AbortSignal[] = [];
+    const run = runExclusive('a', fn, {
+      timeoutMs: 500,
+      onTimeout,
+      logger,
+      lock: (signal) => {
+        signals.push(signal);
+        return new Promise(() => undefined);
+      },
+    });
+
+    await vi.advanceTimersByTimeAsync(500);
+    const result = await run;
+    expect(result.status).toBe('timeout');
+    expect(result.error).toBeInstanceOf(JobTimeoutError);
+    expect(fn).not.toHaveBeenCalled();
+    expect(onTimeout).toHaveBeenCalledTimes(1);
+    expect(signals[0].aborted).toBe(true);
+    expect(statusOf('a')).toMatchObject({ running: false, lastStatus: 'timeout', failures: 1 });
+  });
+
+  it('does not wait for ever for a lock release', async () => {
+    const run = runExclusive('a', () => undefined, { logger, lock: async () => () => new Promise<void>(() => undefined) });
+
+    await vi.advanceTimersByTimeAsync(5000);
+    expect((await run).status).toBe('ok');
+    expect(statusOf('a')).toMatchObject({ running: false });
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('lock release still pending'), expect.anything());
+  });
+
+  it('logs an error thrown by onTimeout and still reports the timeout', async () => {
+    const gate = deferred();
+    const run = runExclusive('a', () => gate.promise, {
+      timeoutMs: 100,
+      logger,
+      onTimeout: () => {
+        throw new Error('boom');
+      },
+    });
+
+    await vi.advanceTimersByTimeAsync(100);
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('onTimeout failed'), expect.anything());
+    gate.resolve();
+    expect((await run).status).toBe('timeout');
+  });
+
+  it('keeps the last finished status when a later call is skipped', async () => {
+    const gate = deferred();
+    const run = runExclusive('a', () => gate.promise, { timeoutMs: 100, logger });
+    await vi.advanceTimersByTimeAsync(100);
+
+    expect((await runExclusive('a', () => undefined, { logger })).status).toBe('skipped');
+    expect(statusOf('a')).toMatchObject({ lastStatus: 'timeout', skips: 1 });
+    expect(statusOf('a')?.lastSkippedAt).toBeDefined();
+    gate.resolve();
+    await run;
+  });
+
+  it('treats a timeout longer than a timer can hold as the longest timer', async () => {
+    const result = await runExclusive('a', () => undefined, { timeoutMs: 2 ** 40, logger });
+    expect(result.status).toBe('ok');
+    expect(logger.error).not.toHaveBeenCalled();
+  });
 });

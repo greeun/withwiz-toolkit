@@ -189,4 +189,77 @@ describe('startJob', () => {
     expect(statusOf('a')).toMatchObject({ scheduled: true, running: false, runs: 0 });
     expect(statusOf('a')?.nextRunAt).toBeDefined();
   });
+
+  it('sleeps a delay longer than a timer can hold in parts', async () => {
+    const run = vi.fn();
+    const thirtyDays = 30 * 24 * 60 * 60 * 1000;
+    startJob({ name: 'a', everyMs: thirtyDays, run, logger });
+
+    await vi.advanceTimersByTimeAsync(thirtyDays - 1);
+    expect(run).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it('falls back to everyMs when nextDelayMs returns NaN or throws', async () => {
+    const run = vi.fn();
+    const nextDelayMs = vi
+      .fn()
+      .mockReturnValueOnce(Number.NaN)
+      .mockImplementationOnce(() => {
+        throw new Error('boom');
+      })
+      .mockReturnValue(1000);
+    startJob({ name: 'a', everyMs: 1000, nextDelayMs, run, logger });
+
+    await vi.advanceTimersByTimeAsync(999);
+    expect(run).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(run).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('not a finite number'), expect.anything());
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('nextDelayMs failed'), expect.anything());
+    expect(() => getJobsStatus()).not.toThrow();
+  });
+
+  it('rejects an everyMs that is not finite', () => {
+    expect(() => startJob({ name: 'a', everyMs: Number.NaN, run: () => undefined, logger })).toThrow();
+    expect(() => startJob({ name: 'a', everyMs: Infinity, run: () => undefined, logger })).toThrow();
+  });
+
+  it('keeps ticking when the lock never answers', async () => {
+    const run = vi.fn();
+    const lock = vi
+      .fn()
+      .mockImplementationOnce(() => new Promise(() => undefined))
+      .mockResolvedValue(() => undefined);
+    startJob({ name: 'a', everyMs: 1000, firstDelayMs: 0, timeoutMs: 500, lock, run, logger });
+
+    await vi.advanceTimersByTimeAsync(500);
+    expect(statusOf('a')).toMatchObject({ lastStatus: 'timeout', running: false });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(statusOf('a')).toMatchObject({ lastStatus: 'ok' });
+  });
+
+  it('uses nextDelayMs, not everyMs, to reschedule after a timeout', async () => {
+    const run = vi.fn(() => new Promise<void>(() => undefined));
+    startJob({ name: 'a', everyMs: 1000, firstDelayMs: 0, timeoutMs: 100, nextDelayMs: () => 60_000, run, logger });
+
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(statusOf('a')).toMatchObject({ skips: 0, lastStatus: 'timeout' });
+    await vi.advanceTimersByTimeAsync(30_100);
+    expect(statusOf('a')).toMatchObject({ skips: 1, lastStatus: 'timeout' });
+  });
+
+  it('stops the earlier job when the same name is started again as disabled', async () => {
+    const run = vi.fn();
+    startJob({ name: 'a', everyMs: 1000, run, logger });
+    startJob({ name: 'a', everyMs: 1000, enabled: false, run, logger });
+
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(run).not.toHaveBeenCalled();
+    expect(statusOf('a')).toMatchObject({ scheduled: false });
+  });
 });

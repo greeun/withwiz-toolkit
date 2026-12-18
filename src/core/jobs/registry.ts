@@ -2,7 +2,9 @@
  * Process-wide state of the jobs module.
  *
  * It lives on `globalThis` under a `Symbol.for` key, so it survives a dev-server module reload and
- * is shared when a bundle ends up with two copies of this package.
+ * is shared when a bundle ends up with two copies of this package. The number at the end of the key
+ * is the version of the shape below: raise it whenever the shape changes, so two copies of
+ * different versions never share a registry they read differently.
  */
 import type { JobLogger, JobRunStatus } from './types';
 
@@ -20,6 +22,7 @@ export interface JobState {
   lastFinishedAt?: number;
   lastDurationMs?: number;
   lastError?: string;
+  lastSkippedAt?: number;
   nextRunAt?: number;
   /** Stops the `startJob` timer that owns this name. */
   stop?: () => void;
@@ -35,7 +38,8 @@ export interface JobsRegistry {
   jobs: Map<string, JobState>;
   /** Runs in flight, awaited by the shutdown drain. */
   inflight: Set<Promise<unknown>>;
-  hooks: Set<ShutdownHook>;
+  /** By name, in registration order. */
+  hooks: Map<string, ShutdownHook>;
   /** Aborted when shutdown starts. Running jobs see it through their own signal. */
   shutdown: AbortController;
   shuttingDown: boolean;
@@ -44,7 +48,7 @@ export interface JobsRegistry {
   uninstallShutdown?: () => void;
 }
 
-const KEY = Symbol.for('@withwiz/toolkit/jobs');
+const KEY = Symbol.for('@withwiz/toolkit/jobs@1');
 
 type GlobalWithRegistry = typeof globalThis & { [KEY]?: JobsRegistry };
 
@@ -55,7 +59,7 @@ export function getRegistry(): JobsRegistry {
     registry = {
       jobs: new Map(),
       inflight: new Set(),
-      hooks: new Set(),
+      hooks: new Map(),
       shutdown: new AbortController(),
       shuttingDown: false,
       shutdownInstalled: false,
@@ -90,6 +94,15 @@ export const consoleLogger: JobLogger = {
   warn: (message, meta) => (meta ? console.warn(message, meta) : console.warn(message)),
   error: (message, meta) => (meta ? console.error(message, meta) : console.error(message)),
 };
+
+/** Longest delay `setTimeout` takes. Node.js turns anything above it into 1 ms. */
+export const MAX_TIMER_MS = 2_147_483_647;
+
+/** Log fields for an error: the message, and the stack when there is one. */
+export function errorMeta(error: unknown): { error: string; stack?: string } {
+  const stack = error instanceof Error ? error.stack : undefined;
+  return stack ? { error: describeError(error), stack } : { error: describeError(error) };
+}
 
 export function describeError(error: unknown): string {
   if (error instanceof Error) return error.message;
