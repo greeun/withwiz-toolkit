@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.35.0] - 2026-12-18
+
+### Added
+- `core/jobs`: background jobs inside a long-running Node.js process, such as a self-hosted Next.js server. Importing
+  it starts nothing and it imports no Node.js built-in.
+  - `runExclusive(name, fn, { timeoutMs, lock, logger })` runs `fn(signal)` unless a run of the same name is still in
+    flight in this process, and resolves to `{ status, durationMs, error }` with `status` one of `ok`, `failed`,
+    `timeout`, `skipped`, `locked`. It never throws. The timeout aborts the signal; the name stays busy until the
+    function settles, so a run that ignores the signal cannot overlap with the next one. `lock` is supplied by the app
+    (`() => Promise<release | null>`) for deployments with more than one replica.
+  - `startJob({ name, everyMs, run, firstDelayMs, enabled, jitterMs, backoff, nextDelayMs, ... })` runs a job on a
+    timer through `runExclusive`. `everyMs` is measured from the start of a run. The timer does not keep the process
+    alive, and starting a job again under the same name replaces the earlier one (a dev-server reload).
+  - `installShutdown({ deadlineMs, exitWhenDrained, ... })` and `onShutdown(name, fn)`: on SIGTERM or SIGINT, stop the
+    timers, abort the signal of running jobs, and hold back `process.exit` until running jobs and shutdown hooks have
+    settled and the server has asked to exit, or `deadlineMs` (default 8000) has passed. A Next.js server alone exits
+    as soon as its requests in flight are finished, which cuts background work off. See the notes in
+    `src/core/jobs/shutdown.ts` on other `process.exit` callers and on the time the platform allows.
+  - `getJobsStatus()` returns run counts, the last result and the next run time of every job, for a health endpoint.
+
 ## [0.34.0] - 2026-12-01
 
 ### Added

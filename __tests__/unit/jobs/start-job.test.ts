@@ -1,0 +1,172 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { getJobsStatus, resetJobs, startJob, type JobLogger, type JobRunResult } from '../../../src/core/jobs';
+
+const logger: JobLogger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+
+const statusOf = (name: string) => getJobsStatus().jobs.find((job) => job.name === name);
+
+describe('startJob', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    resetJobs();
+    vi.useRealTimers();
+  });
+
+  it('runs first after everyMs by default, then every everyMs', async () => {
+    const run = vi.fn();
+    startJob({ name: 'a', everyMs: 1000, run, logger });
+
+    await vi.advanceTimersByTimeAsync(999);
+    expect(run).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(run).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(run).toHaveBeenCalledTimes(4);
+  });
+
+  it('honours firstDelayMs', async () => {
+    const run = vi.fn();
+    startJob({ name: 'a', everyMs: 1000, firstDelayMs: 0, run, logger });
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts nothing when disabled', async () => {
+    const run = vi.fn();
+    startJob({ name: 'a', everyMs: 1000, enabled: false, run, logger });
+
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(run).not.toHaveBeenCalled();
+    expect(statusOf('a')).toBeUndefined();
+  });
+
+  it('never overlaps: a run longer than everyMs is followed at once, not in parallel', async () => {
+    let active = 0;
+    let maxActive = 0;
+    const run = vi.fn(async () => {
+      active++;
+      maxActive = Math.max(maxActive, active);
+      await new Promise((resolve) => setTimeout(resolve, 2500));
+      active--;
+    });
+    startJob({ name: 'a', everyMs: 1000, firstDelayMs: 0, run, logger });
+
+    await vi.advanceTimersByTimeAsync(2499);
+    expect(run).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1); // the first run ends and the next is armed with no delay
+    await vi.advanceTimersByTimeAsync(1); // fake timers fire a 0ms timer on the next millisecond
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(maxActive).toBe(1);
+  });
+
+  it('measures everyMs from the start of a run', async () => {
+    const run = vi.fn(() => new Promise<void>((resolve) => setTimeout(resolve, 400)));
+    startJob({ name: 'a', everyMs: 1000, firstDelayMs: 0, run, logger });
+
+    await vi.advanceTimersByTimeAsync(999);
+    expect(run).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps running after a failure', async () => {
+    const run = vi.fn().mockRejectedValueOnce(new Error('boom')).mockResolvedValue(undefined);
+    startJob({ name: 'a', everyMs: 1000, firstDelayMs: 0, run, logger });
+
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(statusOf('a')).toMatchObject({ failures: 1, consecutiveFailures: 0 });
+  });
+
+  it('backs off after consecutive failures and returns to everyMs after a success', async () => {
+    const run = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('1'))
+      .mockRejectedValueOnce(new Error('2'))
+      .mockResolvedValue(undefined);
+    startJob({ name: 'a', everyMs: 1000, firstDelayMs: 0, backoff: { maxMs: 3000 }, run, logger });
+
+    await vi.advanceTimersByTimeAsync(0); // run 1 fails -> next in 2000
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(run).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1); // run 2 fails -> 4000 capped to 3000
+    expect(run).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(2999);
+    expect(run).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1); // run 3 ok -> next in 1000
+    expect(run).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(run).toHaveBeenCalledTimes(4);
+  });
+
+  it('adds jitter to each delay', async () => {
+    const run = vi.fn();
+    startJob({ name: 'a', everyMs: 1000, jitterMs: 500, random: () => 0.5, run, logger });
+
+    await vi.advanceTimersByTimeAsync(1249);
+    expect(run).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses nextDelayMs when given', async () => {
+    const run = vi.fn();
+    const seen: Array<JobRunResult | undefined> = [];
+    startJob({
+      name: 'a',
+      everyMs: 0,
+      nextDelayMs: (last) => {
+        seen.push(last);
+        return 700;
+      },
+      run,
+      logger,
+    });
+
+    await vi.advanceTimersByTimeAsync(700);
+    expect(run).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(700);
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(seen[0]).toBeUndefined();
+    expect(seen[1]).toMatchObject({ status: 'ok' });
+  });
+
+  it('stops when the handle is stopped', async () => {
+    const run = vi.fn();
+    const job = startJob({ name: 'a', everyMs: 1000, run, logger });
+
+    await vi.advanceTimersByTimeAsync(1000);
+    job.stop();
+    await vi.advanceTimersByTimeAsync(5000);
+
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(statusOf('a')).toMatchObject({ scheduled: false, nextRunAt: undefined });
+  });
+
+  it('replaces a job started again under the same name', async () => {
+    const first = vi.fn();
+    const second = vi.fn();
+    startJob({ name: 'a', everyMs: 1000, run: first, logger });
+    startJob({ name: 'a', everyMs: 1000, run: second, logger });
+
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(first).not.toHaveBeenCalled();
+    expect(second).toHaveBeenCalledTimes(3);
+  });
+
+  it('rejects a non-positive everyMs', () => {
+    expect(() => startJob({ name: 'a', everyMs: 0, run: () => undefined, logger })).toThrow(/everyMs/);
+  });
+
+  it('reports the schedule in the status', () => {
+    startJob({ name: 'a', everyMs: 1000, run: () => undefined, logger });
+
+    expect(statusOf('a')).toMatchObject({ scheduled: true, running: false, runs: 0 });
+    expect(statusOf('a')?.nextRunAt).toBeDefined();
+  });
+});
