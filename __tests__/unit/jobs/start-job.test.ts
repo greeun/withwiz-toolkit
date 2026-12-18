@@ -104,6 +104,26 @@ describe('startJob', () => {
     expect(run).toHaveBeenCalledTimes(4);
   });
 
+  it('keeps ticking and logs skips while a timed-out run is stuck, then resumes', async () => {
+    let release!: () => void;
+    const run = vi
+      .fn()
+      .mockImplementationOnce(() => new Promise<void>((resolve) => (release = resolve)))
+      .mockResolvedValue(undefined);
+    startJob({ name: 'a', everyMs: 1000, firstDelayMs: 0, timeoutMs: 500, run, logger });
+
+    await vi.advanceTimersByTimeAsync(3500); // timeout at 500, skipped ticks at 1500, 2500, 3500
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(statusOf('a')).toMatchObject({ running: true, skips: 3 });
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('skipped'));
+
+    release();
+    await vi.advanceTimersByTimeAsync(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(statusOf('a')).toMatchObject({ lastStatus: 'ok', consecutiveFailures: 0 });
+  });
+
   it('adds jitter to each delay', async () => {
     const run = vi.fn();
     startJob({ name: 'a', everyMs: 1000, jitterMs: 500, random: () => 0.5, run, logger });

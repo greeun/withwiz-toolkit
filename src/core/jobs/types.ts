@@ -40,6 +40,8 @@ export interface JobRunResult {
 export interface RunExclusiveOptions {
   /** Aborts the signal after this long. The run still counts as in flight until the function settles. */
   timeoutMs?: number;
+  /** Called when the timeout passes, while the function may still be running. */
+  onTimeout?: () => void;
   lock?: JobLock;
   /** Default: `console`. */
   logger?: JobLogger;

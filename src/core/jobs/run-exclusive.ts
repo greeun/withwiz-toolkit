@@ -24,7 +24,7 @@ export async function runExclusive(name: string, fn: JobFn, options: RunExclusiv
   if (state.running || registry.shuttingDown) {
     state.skips++;
     state.lastStatus = 'skipped';
-    if (state.running) logger.info(`[jobs] ${name} skipped: previous run still in flight`);
+    if (state.running) logger.warn(`[jobs] ${name} skipped: previous run still in flight`);
     return { status: 'skipped', durationMs: 0 };
   }
 
@@ -87,7 +87,13 @@ async function execute(name: string, fn: JobFn, options: RunExclusiveOptions): P
   if (timeoutMs !== undefined && timeoutMs > 0) {
     timer = setTimeout(() => {
       timedOut = true;
-      controller.abort(new JobTimeoutError(name, timeoutMs));
+      const error = new JobTimeoutError(name, timeoutMs);
+      // Recorded now, not when the function settles: a function that never settles would hide it.
+      state.lastStatus = 'timeout';
+      state.lastError = error.message;
+      logger.error(`[jobs] ${name} timed out and is still running`, { timeoutMs });
+      controller.abort(error);
+      options.onTimeout?.();
     }, timeoutMs);
     timer.unref?.();
   }

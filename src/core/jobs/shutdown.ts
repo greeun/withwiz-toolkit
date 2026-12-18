@@ -34,14 +34,25 @@ export interface InstallShutdownOptions {
 
 const SIGNAL_EXIT_CODE: Record<ShutdownSignal, number> = { SIGINT: 130, SIGTERM: 143 };
 
+export interface OnShutdownOptions {
+  /**
+   * - `drain` (default): starts right at the signal, in parallel with running jobs and with HTTP
+   *   requests still in flight. For flushing a buffer or stopping a consumer. Do not close a
+   *   client here that requests or jobs still use.
+   * - `exit`: runs last, one hook at a time in registration order, after jobs and `drain` hooks
+   *   have settled and the server has asked to exit (requests are finished). For closing database
+   *   and cache clients. Skipped when the deadline passes first.
+   */
+  phase?: 'drain' | 'exit';
+}
+
 /**
- * Registers work to finish before the process exits (flush a buffer, close a client).
- * Hooks run in parallel with the wait for running jobs. Returns a function that removes the hook.
+ * Registers work to finish before the process exits. Returns a function that removes the hook.
  * It takes effect only after {@link installShutdown} was called.
  */
-export function onShutdown(name: string, run: () => unknown): () => void {
+export function onShutdown(name: string, run: () => unknown, options: OnShutdownOptions = {}): () => void {
   const { hooks } = getRegistry();
-  const hook = { name, run };
+  const hook = { name, run, phase: options.phase ?? 'drain' };
   hooks.add(hook);
   return () => {
     hooks.delete(hook);
@@ -52,11 +63,12 @@ export function onShutdown(name: string, run: () => unknown): () => void {
  * Makes the process wait for running jobs and shutdown hooks when it receives SIGTERM or SIGINT.
  * Call it once from the app's `instrumentation.ts` (Node.js runtime only). A second call is ignored.
  *
- * On the signal it stops the job timers, aborts the signal of running jobs, and holds back
- * `process.exit` until both of these are true, or the deadline passes:
- *   1. running jobs and shutdown hooks have settled;
+ * On the signal it stops the job timers, aborts the signal of running jobs, starts the `drain`
+ * hooks, and holds back `process.exit` until both of these are true, or the deadline passes:
+ *   1. running jobs and `drain` hooks have settled;
  *   2. something called `process.exit` (a Next.js server does, after it closed the HTTP server and
  *      finished the requests in flight), or `exitWhenDrained` is set.
+ * Then it runs the `exit` hooks and exits.
  *
  * Requirements and limits:
  *   - Nothing else in the app may call `process.exit` from its own signal listener. Such a call
@@ -82,11 +94,13 @@ export function installShutdown(options: InstallShutdownOptions = {}): void {
     registry.shuttingDown = true;
 
     const realExit = proc.exit.bind(proc);
+    const hooks = [...registry.hooks];
     const startedAt = Date.now();
     let drained = false;
     let exitRequested = options.exitWhenDrained === true;
     let exitCode: number | undefined;
     let exited = false;
+    let closing = false;
 
     const exit = (code: number) => {
       if (exited) return;
@@ -94,8 +108,20 @@ export function installShutdown(options: InstallShutdownOptions = {}): void {
       clearTimeout(deadline);
       realExit(code);
     };
+    const runHook = async (hook: { name: string; run: () => unknown }) => {
+      try {
+        await hook.run();
+      } catch (error) {
+        logger.error(`[jobs] shutdown hook "${hook.name}" failed`, { error: describeError(error) });
+      }
+    };
     const exitIfReady = () => {
-      if (drained && exitRequested) exit(exitCode ?? SIGNAL_EXIT_CODE[signal]);
+      if (!drained || !exitRequested || closing) return;
+      closing = true;
+      void (async () => {
+        for (const hook of hooks) if (hook.phase === 'exit') await runHook(hook);
+        exit(exitCode ?? SIGNAL_EXIT_CODE[signal]);
+      })();
     };
 
     const deadline = setTimeout(() => {
@@ -115,18 +141,11 @@ export function installShutdown(options: InstallShutdownOptions = {}): void {
       return undefined as never;
     }) as ShutdownProcess['exit'];
 
-    const hooks = [...registry.hooks];
     registry.shutdown.abort(); // stops timers and aborts the signal of running jobs
     const jobs = [...registry.inflight];
     logger.info(`[jobs] ${signal} received, draining`, { jobs: jobs.length, hooks: hooks.length, deadlineMs });
 
-    const hookRuns = hooks.map(async (hook) => {
-      try {
-        await hook.run();
-      } catch (error) {
-        logger.error(`[jobs] shutdown hook "${hook.name}" failed`, { error: describeError(error) });
-      }
-    });
+    const hookRuns = hooks.filter((hook) => hook.phase === 'drain').map(runHook);
 
     void Promise.allSettled([...jobs, ...hookRuns]).then(() => {
       drained = true;

@@ -17,12 +17,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     (`() => Promise<release | null>`) for deployments with more than one replica.
   - `startJob({ name, everyMs, run, firstDelayMs, enabled, jitterMs, backoff, nextDelayMs, ... })` runs a job on a
     timer through `runExclusive`. `everyMs` is measured from the start of a run. The timer does not keep the process
-    alive, and starting a job again under the same name replaces the earlier one (a dev-server reload).
+    alive, and starting a job again under the same name replaces the earlier one (a dev-server reload). Set
+    `timeoutMs`: when it passes, the timeout is logged and recorded at once, and later ticks are logged as skipped
+    until the stuck run returns. Without it a run that never settles ends the schedule silently.
   - `installShutdown({ deadlineMs, exitWhenDrained, ... })` and `onShutdown(name, fn)`: on SIGTERM or SIGINT, stop the
     timers, abort the signal of running jobs, and hold back `process.exit` until running jobs and shutdown hooks have
     settled and the server has asked to exit, or `deadlineMs` (default 8000) has passed. A Next.js server alone exits
-    as soon as its requests in flight are finished, which cuts background work off. See the notes in
-    `src/core/jobs/shutdown.ts` on other `process.exit` callers and on the time the platform allows.
+    as soon as its requests in flight are finished, which cuts background work off. A hook is either `drain`
+    (default; starts at the signal, for flushing a buffer) or `exit` (runs last, in order, once requests are
+    finished; for closing database and cache clients). See the notes in `src/core/jobs/shutdown.ts` on other
+    `process.exit` callers and on the time the platform allows.
   - `getJobsStatus()` returns run counts, the last result and the next run time of every job, for a health endpoint.
 
 ## [0.34.0] - 2026-12-01

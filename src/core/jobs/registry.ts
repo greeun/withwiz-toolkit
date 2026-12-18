@@ -28,6 +28,7 @@ export interface JobState {
 export interface ShutdownHook {
   name: string;
   run: () => unknown;
+  phase: 'drain' | 'exit';
 }
 
 export interface JobsRegistry {

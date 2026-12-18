@@ -14,7 +14,13 @@
  */
 export { runExclusive } from './run-exclusive';
 export { startJob, type JobHandle, type StartJobOptions } from './start-job';
-export { installShutdown, onShutdown, type InstallShutdownOptions, type ShutdownProcess } from './shutdown';
+export {
+  installShutdown,
+  onShutdown,
+  type InstallShutdownOptions,
+  type OnShutdownOptions,
+  type ShutdownProcess,
+} from './shutdown';
 export { getJobsStatus } from './status';
 export { resetJobs } from './registry';
 export {

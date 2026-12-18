@@ -108,6 +108,18 @@ describe('runExclusive', () => {
     expect((await runExclusive('a', () => undefined, { logger })).status).toBe('ok');
   });
 
+  it('logs and records the timeout when it passes, even if the function never settles', async () => {
+    const onTimeout = vi.fn();
+    void runExclusive('a', () => new Promise(() => {}), { logger, timeoutMs: 1000, onTimeout });
+
+    await vi.advanceTimersByTimeAsync(1000);
+
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('timed out'), { timeoutMs: 1000 });
+    expect(onTimeout).toHaveBeenCalledTimes(1);
+    expect(statusOf('a')).toMatchObject({ running: true, lastStatus: 'timeout' });
+    expect(statusOf('a')?.lastError).toMatch(/timed out/);
+  });
+
   it('reports locked and does not run when the lock is held elsewhere', async () => {
     const fn = vi.fn();
     const result = await runExclusive('a', fn, { logger, lock: async () => null });

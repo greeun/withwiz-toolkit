@@ -40,6 +40,10 @@ const NOOP_HANDLE: JobHandle = { stop() {} };
  * (Node.js runtime only); importing this module starts nothing.
  *
  * The timer does not keep the process alive, and it stops when shutdown starts.
+ *
+ * Set `timeoutMs`. The next run is scheduled when a run settles, so without a timeout a run that
+ * never settles (a hung connection) ends the schedule silently. With it, the timeout is logged and
+ * later ticks are logged as skipped until the stuck run returns.
  */
 export function startJob(options: StartJobOptions): JobHandle {
   const { name, run, everyMs } = options;
@@ -74,6 +78,7 @@ export function startJob(options: StartJobOptions): JobHandle {
     if (stopped) return;
     const delay = Math.max(0, delayMs) + (options.jitterMs ? random() * options.jitterMs : 0);
     state.nextRunAt = Date.now() + delay;
+    if (timer) clearTimeout(timer); // one timer at a time, whoever asks
     timer = setTimeout(tick, delay);
     timer.unref?.();
   };
@@ -90,7 +95,15 @@ export function startJob(options: StartJobOptions): JobHandle {
   };
 
   const tick = () => {
-    void runExclusive(name, run, options).then((result) => schedule(delayAfter(result)));
+    void runExclusive(name, run, {
+      ...options,
+      // A run that never settles would end the schedule without a trace. Keep ticking instead: each
+      // tick is skipped and logged until the stuck run returns.
+      onTimeout: () => {
+        options.onTimeout?.();
+        schedule(everyMs > 0 ? everyMs : (options.nextDelayMs?.(undefined) ?? 0));
+      },
+    }).then((result) => schedule(delayAfter(result)));
   };
 
   state.stop = stop;

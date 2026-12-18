@@ -150,6 +150,41 @@ describe('installShutdown', () => {
     expect(exits).toEqual([143]);
   });
 
+  it('runs exit hooks last, in order, after the exit call', async () => {
+    const { proc, exits } = fakeProcess();
+    const order: string[] = [];
+    const gate = deferred();
+    installShutdown({ process: proc, logger });
+    onShutdown('close-db', () => void order.push('close-db'), { phase: 'exit' });
+    onShutdown('close-cache', () => void order.push('close-cache'), { phase: 'exit' });
+    onShutdown('flush', async () => {
+      await gate.promise;
+      order.push('flush');
+    });
+
+    proc.emit('SIGTERM');
+    gate.resolve();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(order).toEqual(['flush']); // requests may still be in flight: clients stay open
+
+    proc.exit(143);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(order).toEqual(['flush', 'close-db', 'close-cache']);
+    expect(exits).toEqual([143]);
+  });
+
+  it('skips exit hooks when the deadline passes first', async () => {
+    const { proc, exits } = fakeProcess();
+    const close = vi.fn();
+    installShutdown({ process: proc, logger, deadlineMs: 2000 });
+    onShutdown('close-db', close, { phase: 'exit' });
+
+    proc.emit('SIGTERM');
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(close).not.toHaveBeenCalled();
+    expect(exits).toEqual([143]);
+  });
+
   it('does not run a removed hook', async () => {
     const { proc } = fakeProcess();
     const hook = vi.fn();
