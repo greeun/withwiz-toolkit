@@ -31,7 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     (default; starts at the signal, for flushing a buffer) or `exit` (runs last, one at a time and newest
     registration first, once requests are finished; for closing database and cache clients). A hook registered again
     under the same name replaces the earlier one. `deadlineMs` bounds the whole shutdown: a request or a streaming
-    response still open at the deadline is cut off and `exit` hooks are skipped. See the doc comment of
+    response still open at the deadline is cut off. `exit` hooks then still run, for at most 2 more seconds, unless
+    jobs or `drain` hooks are still running (exit code 1). See the doc comment of
     `installShutdown` on other `process.exit` callers and on the time the platform allows.
   - `getJobsStatus()` returns run counts, the last result and the next run time of every job, for a health endpoint.
     `lastStatus` is the result of the last run that finished or timed out; a skipped call counts in `skips` and

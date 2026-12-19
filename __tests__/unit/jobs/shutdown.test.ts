@@ -78,6 +78,7 @@ describe('installShutdown', () => {
     expect(exits).toEqual([]);
 
     proc.exit(143);
+    await vi.advanceTimersByTimeAsync(0);
     expect(exits).toEqual([143]);
   });
 
@@ -173,16 +174,43 @@ describe('installShutdown', () => {
     expect(exits).toEqual([143]);
   });
 
-  it('skips exit hooks when the deadline passes first', async () => {
+  it('runs exit hooks at the deadline when only the exit call is missing', async () => {
     const { proc, exits } = fakeProcess();
     const close = vi.fn();
     installShutdown({ process: proc, logger, deadlineMs: 2000 });
     onShutdown('close-db', close, { phase: 'exit' });
 
     proc.emit('SIGTERM');
-    await vi.advanceTimersByTimeAsync(2000);
+    await vi.advanceTimersByTimeAsync(1999);
     expect(close).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(close).toHaveBeenCalledTimes(1);
     expect(exits).toEqual([143]);
+  });
+
+  it('gives exit hooks that start at the deadline 2 seconds', async () => {
+    const { proc, exits } = fakeProcess();
+    installShutdown({ process: proc, logger, deadlineMs: 2000 });
+    onShutdown('close-db', () => new Promise(() => undefined), { phase: 'exit' });
+
+    proc.emit('SIGTERM');
+    await vi.advanceTimersByTimeAsync(3999);
+    expect(exits).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(exits).toEqual([143]);
+  });
+
+  it('skips exit hooks when work is still running at the deadline', async () => {
+    const { proc, exits } = fakeProcess();
+    const close = vi.fn();
+    installShutdown({ process: proc, logger, deadlineMs: 2000 });
+    onShutdown('close-db', close, { phase: 'exit' });
+    void runExclusive('stuck', () => new Promise(() => undefined), { logger });
+
+    proc.emit('SIGTERM');
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(close).not.toHaveBeenCalled();
+    expect(exits).toEqual([1]);
   });
 
   it('does not run a removed hook', async () => {

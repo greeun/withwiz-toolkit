@@ -18,7 +18,9 @@ export interface InstallShutdownOptions {
    * `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` is set). Default: 8000.
    *
    * It bounds the whole shutdown, HTTP requests included: a request or a streaming response
-   * (server-sent events) still open at the deadline is cut off, and `exit` hooks are skipped.
+   * (server-sent events) still open at the deadline is cut off. When jobs and `drain` hooks are
+   * done by then, the `exit` hooks still run, for at most 2 more seconds; allow for that in the
+   * time the platform gives. When work is still running, they are skipped and the exit code is 1.
    */
   deadlineMs?: number;
   /** Default: `['SIGTERM', 'SIGINT']`. */
@@ -38,6 +40,9 @@ export interface InstallShutdownOptions {
 
 const SIGNAL_EXIT_CODE: Record<ShutdownSignal, number> = { SIGINT: 130, SIGTERM: 143 };
 
+/** Time the `exit` hooks get when they start at the deadline. */
+const EXIT_HOOKS_GRACE_MS = 2000;
+
 export interface OnShutdownOptions {
   /**
    * - `drain` (default): starts right at the signal, in parallel with running jobs and with HTTP
@@ -46,7 +51,8 @@ export interface OnShutdownOptions {
    * - `exit`: runs last, one hook at a time, the newest registration first (a queue registered
    *   after the database client it writes to is closed before that client), after jobs and
    *   `drain` hooks have settled and the server has asked to exit (requests are finished). For
-   *   closing database and cache clients. Skipped when the deadline passes first.
+   *   closing database and cache clients. At the deadline they run only when jobs and `drain`
+   *   hooks are done, and get 2 seconds in total.
    */
   phase?: 'drain' | 'exit';
 }
@@ -124,25 +130,37 @@ export function installShutdown(options: InstallShutdownOptions = {}): void {
         logger.error(`[jobs] shutdown hook "${hook.name}" failed`, errorMeta(error));
       }
     };
+    const runExitHooks = async () => {
+      // Read now, not at the signal: hooks added or removed during the drain count.
+      const exitHooks = [...registry.hooks.values()].filter((hook) => hook.phase === 'exit').reverse();
+      for (const hook of exitHooks) await runHook(hook);
+    };
     const exitIfReady = () => {
       if (!drained || !exitRequested || closing) return;
       closing = true;
-      void (async () => {
-        // Read now, not at the signal: hooks added or removed during the drain count.
-        const exitHooks = [...registry.hooks.values()].filter((hook) => hook.phase === 'exit').reverse();
-        for (const hook of exitHooks) await runHook(hook);
-        exit(exitCode ?? SIGNAL_EXIT_CODE[signal]);
-      })();
+      void runExitHooks().then(() => exit(exitCode ?? SIGNAL_EXIT_CODE[signal]));
     };
 
     const deadline = setTimeout(() => {
-      if (drained) {
-        // Jobs are done; only the exit call is missing (e.g. a client holds a connection open).
-        exit(exitCode ?? SIGNAL_EXIT_CODE[signal]);
-      } else {
+      if (!drained) {
         logger.error('[jobs] shutdown deadline passed with work still running', { deadlineMs });
         exit(1);
+        return;
       }
+      const code = () => exitCode ?? SIGNAL_EXIT_CODE[signal];
+      if (closing) {
+        exit(code()); // the exit hooks had their turn and one of them hangs
+        return;
+      }
+      // Jobs are done; only the exit call is missing (e.g. a client holds a connection open).
+      // Close the clients anyway, within a short limit.
+      closing = true;
+      logger.warn('[jobs] shutdown deadline passed with connections still open', { deadlineMs });
+      const grace = setTimeout(() => exit(code()), EXIT_HOOKS_GRACE_MS);
+      void runExitHooks().then(() => {
+        clearTimeout(grace);
+        exit(code());
+      });
     }, deadlineMs);
 
     proc.exit = ((code?: number) => {
