@@ -1039,6 +1039,18 @@ if (isR2Enabled()) {
 }
 ```
 
+### Node 스트림을 응답으로 내보내기
+
+`Readable.toWeb()` 이나 AWS SDK 의 `transformToWebStream()` 으로 바꾼 스트림은 받는 쪽이 내려받기를 끊었을 때
+`Invalid state: Controller is already closed` 를 잡히지 않는 예외로 던질 수 있다. `nodeToWebStream` 을 쓴다.
+
+```typescript
+import { createReadStream } from 'node:fs';
+import { nodeToWebStream } from '@withwiz/toolkit/core/storage/node-web-stream';
+
+return new Response(nodeToWebStream(createReadStream(path)));
+```
+
 ---
 
 ## 9. Geolocation (위치 정보)
@@ -1380,6 +1392,7 @@ PASSWORD_RESET.TOKEN_EXPIRES_HOURS           // 1
 | Logger | `@withwiz/toolkit/core/logger/logger` |
 | Storage | `@withwiz/toolkit/core/storage` |
 | Storage Config | `@withwiz/toolkit/core/storage/config` |
+| Node → Web Stream | `@withwiz/toolkit/core/storage/node-web-stream` |
 | Geolocation | `@withwiz/toolkit/core/geolocation` |
 | System | `@withwiz/toolkit/core/system` |
 | Utils | `@withwiz/toolkit/core/utils` |
