@@ -9,6 +9,8 @@ import { S3Client, PutObjectCommand, DeleteObjectCommand, GetObjectCommand } fro
 import { AppError } from '@withwiz/toolkit/core/error/app-error';
 import { getStorageConfig } from '@withwiz/toolkit/core/storage/config';
 import type { ResolvedStorageConfig } from '@withwiz/toolkit/core/storage/config';
+import { nodeToWebStream } from '@withwiz/toolkit/core/storage/node-web-stream';
+import type { Readable } from 'node:stream';
 
 export interface R2Config {
   accountId: string;
@@ -135,7 +137,16 @@ export async function deleteFromR2(key: string): Promise<void> {
 }
 
 /**
- * R2에서 파일 조회
+ * Node 에서 SDK 는 Node Readable 을, 브라우저·edge 에서는 웹 스트림을 돌려준다. 어느 쪽이든 웹 스트림으로 맞춘다.
+ * Readable 을 그대로 응답에 넘기면 R2 가 응답을 멈춘 사이 내려받기가 끊겼을 때 R2 연결이 닫히지 않는다.
+ */
+function toWebBody(body: unknown): ReadableStream {
+  if (typeof (body as ReadableStream).getReader === 'function') return body as ReadableStream;
+  return nodeToWebStream(body as Readable);
+}
+
+/**
+ * R2에서 파일 조회. body 는 응답 본문으로 바로 쓸 수 있는 웹 스트림이다.
  */
 export async function getFromR2(key: string): Promise<{ body: ReadableStream; contentType: string } | null> {
   const client = getClient();
@@ -156,7 +167,7 @@ export async function getFromR2(key: string): Promise<{ body: ReadableStream; co
     if (!response.Body) return null;
 
     return {
-      body: response.Body as unknown as ReadableStream,
+      body: toWebBody(response.Body),
       contentType: response.ContentType || 'application/octet-stream',
     };
   } catch (error: any) {

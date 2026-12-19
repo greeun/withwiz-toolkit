@@ -202,6 +202,7 @@ Every subpath outside `next/*` can be imported from plain Node.js ESM without Ne
 | `/core/security/json-ld` | `serializeJsonLd` — JSON for `<script type="application/ld+json">` with `<`, `>`, `&`, U+2028, U+2029 escaped (also exported from `/core/security`) |
 | `/core/security/safe-fetch` | Server-side `fetch` that re-checks resolved IPs and every redirect hop (Node.js only, `node:dns`) |
 | `/core/storage` | Cloudflare R2 / S3-compatible storage |
+| `/core/storage/node-web-stream` | `nodeToWebStream` — Node `Readable` to a web `ReadableStream` that survives an aborted response |
 | `/core/system` | Health check, system monitoring |
 | `/core/types/{api,database,env,geoip,i18n,qr-code,user}` | Shared TypeScript types |
 | `/core/utils` | `sanitizer`, `type-guards`, `format-number`, `ip-utils`, `timezone`, ... |

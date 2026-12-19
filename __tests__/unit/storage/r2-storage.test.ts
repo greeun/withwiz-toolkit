@@ -1,6 +1,7 @@
 /**
  * R2 Storage Unit Tests
  */
+import { Readable } from 'node:stream';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { AppError } from '@withwiz/toolkit/core/error/app-error';
 import { ERROR_CODES } from '@withwiz/toolkit/core/constants/error-codes';
@@ -145,9 +146,8 @@ describe('R2 Storage', () => {
 
     it('should return file body and content type', async () => {
       initializeStorage(R2_STORAGE_CONFIG);
-      const mockBody = { pipe: vi.fn() };
       mockSend.mockResolvedValueOnce({
-        Body: mockBody,
+        Body: Readable.from([Buffer.from('ab'), Buffer.from('c')]),
         ContentType: 'image/png',
       });
 
@@ -155,7 +155,38 @@ describe('R2 Storage', () => {
 
       expect(result).not.toBeNull();
       expect(result!.contentType).toBe('image/png');
-      expect(result!.body).toBe(mockBody);
+      expect(result!.body).toBeInstanceOf(ReadableStream);
+      expect(await new Response(result!.body).text()).toBe('abc');
+    });
+
+    it('should close the source when the download is cancelled while R2 has stalled', async () => {
+      initializeStorage(R2_STORAGE_CONFIG);
+      let sent = false;
+      const source = new Readable({
+        read() {
+          if (!sent) this.push(Buffer.from('first'));
+          sent = true;
+        },
+      });
+      mockSend.mockResolvedValueOnce({ Body: source });
+
+      const result = await getFromR2('stalled.bin');
+      const reader = new Response(result!.body).body!.getReader();
+      await reader.read();
+      reader.read().catch(() => {}); // R2 가 보내지 않는 다음 조각을 기다리는 중이다
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      void reader.cancel();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(source.destroyed).toBe(true);
+    });
+
+    it('should return a web stream body as it is', async () => {
+      initializeStorage(R2_STORAGE_CONFIG);
+      const body = new Response('web').body!;
+      mockSend.mockResolvedValueOnce({ Body: body });
+
+      const result = await getFromR2('edge.txt');
+      expect(result!.body).toBe(body);
     });
 
     it('should return null when Body is empty', async () => {
@@ -186,7 +217,7 @@ describe('R2 Storage', () => {
     it('should default to application/octet-stream when ContentType is missing', async () => {
       initializeStorage(R2_STORAGE_CONFIG);
       mockSend.mockResolvedValueOnce({
-        Body: { pipe: vi.fn() },
+        Body: Readable.from([Buffer.from('x')]),
         ContentType: undefined,
       });
 

@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.36.0] - 2026-12-20
+
+### Added
+- `core/storage/node-web-stream`: `nodeToWebStream(source)` turns a Node `Readable` into a web `ReadableStream` for a
+  response body. `Readable.toWeb()` and the AWS SDK's `transformToWebStream()` can throw
+  `Invalid state: Controller is already closed` as an uncaught exception when the client aborts a download. This one
+  reads a chunk only when the consumer asks for it and destroys the source when the stream is cancelled.
+
+### Changed
+- `getFromR2` returns a real web `ReadableStream` as `body`, as its type always said. On Node.js it used to return the
+  SDK's Node `Readable` cast to that type. Passing the body to `new Response(body)` works as before, and the R2
+  connection is now closed when a client aborts while R2 has stalled. Code that cast `body` back to a Node `Readable`
+  (`.pipe()`, `.on()`) needs `Readable.fromWeb(body)`.
+
 ## [0.35.0] - 2026-12-18
 
 ### Added
