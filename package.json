@@ -1,6 +1,6 @@
 {
   "name": "@withwiz/toolkit",
-  "version": "0.34.0",
+  "version": "0.35.0",
   "packageManager": "npm@11.16.0",
   "description": "Shared utility library for withwiz projects",
   "license": "MIT",
@@ -131,6 +131,7 @@
     "./core/geolocation/providers/ipapi-co-provider": "./dist/core/geolocation/providers/ipapi-co-provider.js",
     "./core/geolocation/providers/ipgeolocation-provider": "./dist/core/geolocation/providers/ipgeolocation-provider.js",
     "./core/geolocation/providers/maxmind-provider": "./dist/core/geolocation/providers/maxmind-provider.js",
+    "./core/jobs": "./dist/core/jobs/index.js",
     "./core/logger/config": "./dist/core/logger/config.js",
     "./core/logger/env": "./dist/core/logger/env.js",
     "./core/logger/logger": "./dist/core/logger/logger.js",

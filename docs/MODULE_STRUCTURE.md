@@ -18,6 +18,7 @@ src/
 │   ├── cors/          #   pure CORS config (← old middleware/cors-config)
 │   ├── error/         #   AppError, error codes, i18n messages, extractErrorInfo
 │   ├── geolocation/   #   GeoIP lookup, batch processor, provider factory
+│   ├── jobs/          #   Background jobs in the server process: overlap guard, timer, shutdown drain, status
 │   ├── logger/        #   Winston-based structured logging, LOG_* env config, log-sanitizer (masking)
 │   ├── rate-limit/    #   in-memory fixed-window store, Redis fixed-window limiter
 │   ├── security/      #   non-public IP classification, SSRF checks, dangerous scheme,
