@@ -195,6 +195,7 @@ createAuthHandlers({
 | `/core/cors` | Framework-independent CORS config |
 | `/core/error` | `AppError`, error codes, i18n messages, `extractErrorInfo` |
 | `/core/geolocation` | GeoIP lookup, batch processor, provider factory |
+| `/core/jobs` | Background jobs in a long-running server process: `runExclusive` (overlap guard, timeout, optional lock), `startJob` (timer with jitter and backoff), `installShutdown` / `onShutdown` (finish work before exit), `getJobsStatus` |
 | `/core/logger/logger` | Winston-based structured logger |
 | `/core/logger/env` | `resolveLoggerConfig` / `resolveLogLevel` — logger settings for `initializeLogger()` from `LOG_*` env (edge safe) |
 | `/core/logger/log-sanitizer` | Mask emails, IPs, tokens and secrets before logging (`sanitizeLogData`, `maskEmail`, ...) |
